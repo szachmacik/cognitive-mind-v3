@@ -16,7 +16,13 @@ SELECT cron.schedule(
     DECLARE
         v_keys_expiring JSONB;
         v_telegram_message TEXT;
+        v_telegram_token TEXT;
+        v_telegram_chat_id TEXT;
     BEGIN
+        SELECT decrypted_secret INTO v_telegram_token
+        FROM vault.decrypted_secrets WHERE name = 'telegram_bot_token' LIMIT 1;
+        SELECT decrypted_secret INTO v_telegram_chat_id
+        FROM vault.decrypted_secrets WHERE name = 'telegram_chat_id' LIMIT 1;
         -- Get keys expiring soon
         SELECT json_agg(
             json_build_object(
@@ -31,16 +37,16 @@ SELECT cron.schedule(
         AND next_rotation > NOW();
         
         -- If any keys expiring, send Telegram alert
-        IF v_keys_expiring IS NOT NULL THEN
+        IF v_keys_expiring IS NOT NULL AND v_telegram_token IS NOT NULL AND v_telegram_chat_id IS NOT NULL THEN
             v_telegram_message := '⚠️ API Keys Rotation Alert\n\n' ||
                 'The following keys need rotation within 7 days:\n\n' ||
                 v_keys_expiring::text;
             
             PERFORM net.http_post(
-                url := 'https://api.telegram.org/bot8394457153:AAFZQ4eMHaiAnmwejmTfWZHI_5KSqhXgCXg/sendMessage',
+                url := format('https://api.telegram.org/bot%s/sendMessage', v_telegram_token),
                 headers := '{"Content-Type": "application/json"}'::jsonb,
                 body := jsonb_build_object(
-                    'chat_id', '8149345223',
+                    'chat_id', v_telegram_chat_id,
                     'text', v_telegram_message,
                     'parse_mode', 'HTML'
                 )
@@ -157,7 +163,13 @@ SELECT cron.schedule(
     DECLARE
         v_stats JSONB;
         v_message TEXT;
+        v_telegram_token TEXT;
+        v_telegram_chat_id TEXT;
     BEGIN
+        SELECT decrypted_secret INTO v_telegram_token
+        FROM vault.decrypted_secrets WHERE name = 'telegram_bot_token' LIMIT 1;
+        SELECT decrypted_secret INTO v_telegram_chat_id
+        FROM vault.decrypted_secrets WHERE name = 'telegram_chat_id' LIMIT 1;
         -- Gather stats from last 24 hours
         SELECT json_build_object(
             'bots_detected', (SELECT COUNT(*) FROM known_bots_global WHERE created_at > NOW() - INTERVAL '24 hours'),
@@ -178,18 +190,20 @@ SELECT cron.schedule(
             '📋 Total blacklist: ' || (v_stats->>'total_blacklist_size') || '\n\n' ||
             '🕐 Report time: ' || TO_CHAR(NOW(), 'YYYY-MM-DD HH24:MI') || ' UTC';
         
-        -- Send to Telegram
+        -- Send only when Vault credentials are configured.
+        IF v_telegram_token IS NOT NULL AND v_telegram_chat_id IS NOT NULL THEN
         PERFORM net.http_post(
-            url := 'https://api.telegram.org/bot8394457153:AAFZQ4eMHaiAnmwejmTfWZHI_5KSqhXgCXg/sendMessage',
+            url := format('https://api.telegram.org/bot%s/sendMessage', v_telegram_token),
             headers := '{"Content-Type": "application/json"}'::jsonb,
             body := jsonb_build_object(
-                'chat_id', '8149345223',
+                'chat_id', v_telegram_chat_id,
                 'text', v_message,
                 'parse_mode', 'HTML'
             )
         );
-    END $$;
-    $$
+        END IF;
+    END $;
+    $
 );
 
 -- 6. CLEANUP OLD LOGS (Every day at 3:00 AM)
